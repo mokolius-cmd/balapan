@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Settlesoft AdTech - BYD Text Scanner</title>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;900&display=swap" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body, html { width: 100%; height: 100%; overflow: hidden; background-color: #000; font-family: 'Montserrat', sans-serif; }
+
+        .ar-viewport { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; }
+        #webcam-feed { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+        
+        /* Hidden Canvas untuk Pemrosesan AI */
+        #processing-canvas { display: none; }
+
+        /* ================= STATE 1: SCANNING VIEWPRINT ================= */
+        .scanner-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 4;
+            display: flex; flex-direction: column; justify-content: space-between; padding: 40px 20px;
+            background: rgba(0,0,0,0.3); transition: opacity 0.5s ease;
+        }
+        .scan-header { text-align: center; color: #fff; }
+        .scan-title { font-size: 20px; font-weight: 900; color: #0ea5e9; text-transform: uppercase; margin-bottom: 5px;}
+        .scan-sub { font-size: 13px; color: #e2e8f0; text-shadow: 0 2px 4px #000; }
+        
+        /* Kotak Bidik Kamera (Reticle) */
+        .scan-reticle {
+            width: 260px; height: 130px; border: 4px solid #0ea5e9; border-radius: 16px;
+            margin: 0 auto; position: relative; box-shadow: 0 0 30px rgba(14, 165, 233, 0.4);
+            display: flex; justify-content: center; align-items: center;
+        }
+        .scan-reticle::before {
+            content: ''; position: absolute; width: 100%; height: 2px; background: #0ea5e9;
+            box-shadow: 0 0 10px #0ea5e9; animation: scanLine 2s infinite linear;
+        }
+        @keyframes scanLine { 0% { top: 0%; } 50% { top: 100%; } 100% { top: 0%; } }
+        
+        .status-badge {
+            background: rgba(15, 23, 42, 0.8); color: #38bdf8; padding: 8px 16px; 
+            border-radius: 20px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;
+        }
+
+        /* ================= STATE 2: GAME BALAPAN (HIDDEN DEFAULT) ================= */
+        .game-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 5; display: none; }
+        
+        #smoke-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2;
+            background: rgba(20, 20, 20, 0); backdrop-filter: blur(0px); pointer-events: none; transition: all 0.3s;
+        }
+        .track-container {
+            position: absolute; bottom: 22%; left: 50%; transform: translateX(-50%) perspective(400px) rotateX(60deg);
+            width: 240px; height: 450px; z-index: 3; background: linear-gradient(180deg, rgba(30,41,59,0.2) 0%, rgba(30,41,59,0.9) 100%);
+            border-left: 4px dashed #fff; border-right: 4px dashed #fff;
+        }
+        .finish-line { position: absolute; top: 10%; width: 100%; height: 10px; background: repeating-linear-gradient(90deg, #fff, #fff 10px, #000 10px, #000 20px); }
+        .car { position: absolute; bottom: 0; width: 35px; height: 60px; border-radius: 6px; transition: bottom 0.15s linear; }
+        #enemy-car { left: 20%; background: #64748b; }
+        #enemy-car::after { content: "☁️"; position: absolute; bottom: -20px; left: 3px; font-size: 16px; }
+        #player-car { right: 20%; background: #0ea5e9; box-shadow: 0 0 15px #0ea5e9; }
+
+        .ui-game { position: relative; z-index: 6; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; padding: 30px 20px; }
+        .game-header { text-align: center; color: #fff; background: rgba(15, 23, 42, 0.8); padding: 12px; border-radius: 12px; border: 1px solid #0ea5e9; }
+        .tap-btn {
+            width: 110px; height: 110px; border-radius: 50%; background: linear-gradient(135deg, #0ea5e9, #2563eb);
+            border: 5px solid #1e293b; color: #fff; font-size: 20px; font-weight: 900; cursor: pointer; box-shadow: 0 8px 0 #0f172a;
+            outline: none; -webkit-tap-highlight-color: transparent; margin: 0 auto 20px; display: block;
+        }
+        .tap-btn:active { transform: translateY(8px); box-shadow: 0 0 0 #0f172a; background: #38bdf8; }
+
+        /* WIN STATE REWARD */
+        #win-msg { position: absolute; top: 35%; width: 100%; text-align: center; color: #a3e635; font-size: 26px; font-weight: 900; z-index: 10; display: none; text-shadow: 0 4px 10px #000; }
+        .tree { position: absolute; font-size: 45px; transform: scale(0); transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); z-index: 4; }
+        .tree.grow { transform: scale(1); }
+    </style>
+</head>
+<body>
+
+    <div class="ar-viewport">
+        <video id="webcam-feed" autoplay playsinline muted></video>
+        <canvas id="processing-canvas"></canvas>
+
+        <div class="scanner-overlay" id="viewScanner">
+            <div class="scan-header">
+                <div class="scan-title">Settlesoft AI Scanner</div>
+                <div class="scan-sub">Arahkan kotak ke tulisan atau logo teks <b>"BYD"</b></div>
+            </div>
+
+            <div class="scan-reticle">
+                <div class="status-badge" id="aiStatus">Mencari Teks...</div>
+            </div>
+
+            <div style="height: 20px;"></div>
+        </div>
+
+        <div class="game-layer" id="viewGame">
+            <div id="smoke-overlay"></div>
+            <div class="track-container" id="track">
+                <div class="finish-line"></div>
+                <div class="car" id="enemy-car"></div>
+                <div class="car" id="player-car"></div>
+            </div>
+            
+            <div id="forest-layer"></div>
+            <div id="win-msg">TARGET KUNCI: BYD ANGGUN!<br>BUMI TERSELAMATKAN! 🌲</div>
+
+            <div class="ui-game">
+                <div class="game-header">
+                    <div style="color:#a3e635; font-size:12px; font-weight:900;">TARGET DETECTED: "BYD"</div>
+                    <div style="font-size:15px; font-weight:700; margin-top:2px;">Tap secepat mungkin untuk menang!</div>
+                </div>
+                <button class="tap-btn" id="tapBtn">TAP<br>EV</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 1. AKTIVASI KAMERA BELAKANG HP
+        const video = document.getElementById('webcam-feed');
+        const canvas = document.getElementById('processing-canvas');
+        const ctx = canvas.getContext('2d');
+
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } })
+            .then(stream => { 
+                video.srcObject = stream; 
+                // Mulai siklus pemindaian AI setelah kamera aktif
+                setTimeout(startOCRScan, 2000);
+            })
+            .catch(err => { document.getElementById('aiStatus').innerText = "Kamera Error"; });
+        }
+
+        // 2. LOGIKA INTELIJENSIA BUATAN (OCR SCANNER)
+        async function startOCRScan() {
+            if(document.getElementById('viewGame').style.display === 'block') return;
+
+            document.getElementById('aiStatus').innerText = "AI Menganalisis...";
+            
+            // Atur ukuran canvas pemrosesan internal sesuai frame video asli
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            
+            // Ambil screenshot frame video saat ini ke dalam canvas tersembunyi
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            
+            try {
+                // Jalankan Tesseract AI untuk membaca teks dari canvas
+                const { data: { text } } = await Tesseract.recognize(canvas, 'eng');
+                console.log("Teks Terdeteksi:", text);
+
+                // Cek Validasi apakah string teks mengandung kata "BYD"
+                if (text.toUpperCase().includes("BYD")) {
+                    document.getElementById('aiStatus').innerText = "BYD TERKUNCI!";
+                    document.getElementById('aiStatus').style.color = "#a3e635";
+                    
+                    // Beri jeda dramatis 1 detik, lalu pindah ke Game Balapan AR
+                    setTimeout(() => {
+                        document.getElementById('viewScanner').style.display = 'none';
+                        document.getElementById('viewGame').style.display = 'block';
+                        initGameLogic();
+                    }, 1000);
+                    return; 
+                }
+            } catch (e) {
+                console.error("Gagal memproses frame teks.");
+            }
+
+            // Jika belum ketemu kata "BYD", lakukan scanning ulang secara rekursif setiap 1.5 detik
+            setTimeout(startOCRScan, 1500);
+        }
+
+        // 3. LOGIKA INTERNAL GAME ECO-EMISSION RACE
+        function initGameLogic() {
+            let playerProgress = 0;
+            let enemyProgress = 0;
+            let gameFinished = false;
+
+            const tapBtn = document.getElementById('tapBtn');
+            const playerCar = document.getElementById('player-car');
+            const enemyCar = document.getElementById('enemy-car');
+            const smokeOverlay = document.getElementById('smoke-overlay');
+
+            // Musuh (Mobil Bensin) otomatis merayap maju
+            const enemyTimer = setInterval(() => {
+                if (gameFinished) return;
+                enemyProgress += 2;
+                updateVisuals();
+            }, 200);
+
+            tapBtn.addEventListener('touchstart', (e) => { e.preventDefault(); pushPlayer(); });
+            tapBtn.addEventListener('mousedown', pushPlayer);
+
+            function pushPlayer() {
+                if (gameFinished) return;
+                playerProgress += 5; // Maju 5% tiap di-tap fast
+                updateVisuals();
+            }
+
+            function updateVisuals() {
+                if(playerProgress > 80) playerProgress = 80;
+                if(enemyProgress > 80) enemyProgress = 80;
+
+                playerCar.style.bottom = playerProgress + '%';
+                enemyCar.style.bottom = enemyProgress + '%';
+
+                // Efek kabut asap polusi jika Anda tertinggal di belakang musuh
+                let jarak = enemyProgress - playerProgress;
+                if(jarak > 5) {
+                    smokeOverlay.style.background = `rgba(20,20,20, ${Math.min(jarak/40, 0.7)})`;
+                    smokeOverlay.style.backdropFilter = `blur(${Math.min(jarak/3, 8)}px)`;
+                } else {
+                    smokeOverlay.style.background = 'transparent';
+                    smokeOverlay.style.backdropFilter = 'blur(0px)';
+                }
+
+                // Cek Kondisi Akhir Balapan
+                if (playerProgress >= 80 && !gameFinished) {
+                    gameFinished = true;
+                    clearInterval(enemyTimer);
+                    triggerVictoryScreen();
+                } else if (enemyProgress >= 80 && !gameFinished) {
+                    gameFinished = true;
+                    clearInterval(enemyTimer);
+                    alert("Mobil Bensin Mengotori Udara! Muat ulang halaman untuk coba lagi.");
+                }
+            }
+
+            function triggerVictoryScreen() {
+                tapBtn.style.display = 'none';
+                document.getElementById('track').style.opacity = '0.1';
+                document.getElementById('win-msg').style.display = 'block';
+                
+                // Efek Reward: Tumbuhkan Hutan Hijau AR di sekeliling layar gawai
+                const forest = document.getElementById('forest-layer');
+                for (let i = 0; i < 15; i++) {
+                    setTimeout(() => {
+                        let tree = document.createElement('div');
+                        tree.className = 'tree grow';
+                        tree.innerText = ['🌲', '🌳'][Math.floor(Math.random() * 2)];
+                        tree.style.left = (Math.random() * 85) + '%';
+                        tree.style.top = (Math.random() * 75 + 10) + '%';
+                        forest.appendChild(tree);
+                    }, i * 150);
+                }
+            }
+        }
+    </script>
+</body>
+</html>
